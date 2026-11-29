@@ -101,10 +101,40 @@ function parseLoadoutRaw(u) {
   return segs;
 }
 
+// Composition "4-8 Atalan Jackals", "1-2 Atalan Wolfquads*" -> model counts per type for a unit of `models`
+// (start at each minimum, then fill the first type up to its maximum, then the next)
+const sing = (x) => x.toLowerCase().replace(/[’']/g, "'").replace(/\*/g, '').trim().replace(/(ies)$/, 'y').replace(/(?<!s)s$/, '');
+export function modelTypes(u, models) {
+  const rows = (u.comp || []).map((c) => /^(\d+)(?:\s*-\s*(\d+))?\s+(.+?)\s*\**$/.exec(c.replace(/<[^>]+>/g, '').trim())).filter(Boolean)
+    .map((m) => ({ name: sing(m[3]), min: +m[1], max: +(m[2] || m[1]) }));
+  if (rows.length < 2) return null;
+  let left = models - rows.reduce((a, r) => a + r.min, 0);
+  if (left < 0) return null;
+  const out = new Map(rows.map((r) => [r.name, r.min]));
+  for (const r of rows) {
+    const add = Math.min(left, r.max - r.min);
+    out.set(r.name, out.get(r.name) + add);
+    left -= add;
+  }
+  return out;
+}
+function typeCount(u, models, who) {
+  const types = modelTypes(u, models);
+  if (!types) return null;
+  const w = sing(who.replace(/^(every|each|all|the)\s+/i, ''));
+  for (const [n, c] of types) if (n === w || n.endsWith(' ' + w) || w.endsWith(' ' + n)) return c;
+  return null;
+}
+
 // How many models a loadout segment covers
-function segModels(seg, models, segs) {
+function segModels(seg, models, segs, u) {
   if (/^every model|^each model|^all models/i.test(seg.who)) return models;
   if (!seg.every) return 1; // "The Sergeant", "This model"
+  // several "Every X" lines: use the unit composition to split the models between them
+  if (u && segs.filter((s) => s.every).length > 1) {
+    const c = typeCount(u, models, seg.who);
+    if (c != null) return c;
+  }
   const singles = segs.filter((s) => !s.every).length;
   return Math.max(0, models - singles);
 }
@@ -152,21 +182,31 @@ function parseOptionsRaw(u) {
     }
     // limits
     const every = /for every (\d+) models/.exec(low);
+    const everyOf = !every && /for every (\d+) ([a-z' ]+?) in this unit/.exec(low);
     const upTo = /up to (\w+)/.exec(low);
     const lead = /^(\w+)\s/.exec(low);
-    const allModels = /^(any number of|all|each|every) (models|model)/.test(low) || /^any number of/.test(low) || /^all models/.test(low);
+    const allModels = /^(any number of|all|each|every)( of)?( the)? (models|model)\b/.test(low) || /^any number of/.test(low);
     const single = /^(this model|the |its )/.test(low);
     const count = toNum(upTo && upTo[1]) ?? (lead && toNum(lead[1]));
-    o.limit = { every: every ? +every[1] : null, n: count, all: allModels, single };
+    const anyOf = /^any number of (?!models)([a-z' ]+?) (?:in this unit )?can/.exec(low);
+    o.limit = { anyOf: anyOf ? anyOf[1] : null, every: every ? +every[1] : everyOf ? +everyOf[1] : null, everyOf: everyOf ? everyOf[2] : null, n: count, all: allModels, single };
     if (starRule && o.choices.some((c) => c.star)) o.starLimit = { n: toNum(starRule[1]) || 1, per: starRule[2] ? +starRule[2] : null };
     out.push(o);
   });
   return out;
 }
 
-export function optionMax(o, models) {
+export function optionMax(o, models, u) {
   const L = o.limit;
+  if (L.every && L.everyOf && u) {
+    const c = typeCount(u, models, L.everyOf);
+    if (c != null) return Math.floor(c / L.every) * (L.n || 1);
+  }
   if (L.every) return Math.floor(models / L.every) * (L.n || 1);
+  if (L.anyOf && u) {
+    const c = typeCount(u, models, L.anyOf);
+    if (c != null) return c;
+  }
   if (L.all) return models;
   if (L.n) return L.n;
   return 1;
@@ -183,7 +223,7 @@ export function weaponCounts(u, models, sel = {}) {
   const counts = new Map();
   const add = (n, c) => counts.set(n, Math.max(0, (counts.get(n) || 0) + c));
   for (const s of segs) {
-    const m = segModels(s, models, segs);
+    const m = segModels(s, models, segs, u);
     for (const w of s.weapons) add(w.name, m * w.per);
   }
   const opts = parseOptions(u);

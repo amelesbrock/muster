@@ -1,0 +1,24 @@
+// CSM Pactbound Zealots: Marks of Chaos picker, keyword on datasheet, leader/bodyguard mismatch flagged
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const p = await (await b.newContext({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true })).newPage();
+const errs=[]; p.on('pageerror',e=>errs.push(e.message));
+await p.goto('http://localhost:8765/'); await p.waitForTimeout(800);
+await p.locator('[data-act=newList]').click(); await p.waitForTimeout(300);
+await p.fill('#nlName','CSM'); await p.locator('[data-act=nlFaction][data-id=CSM]').click(); await p.locator('[data-act=nlCreate]').click(); await p.waitForTimeout(800);
+await p.evaluate(() => { const m=window.__muster; const l=m.S.lists.at(-1); const f=m.factions.get('CSM');
+  const d=f.detachments.find(x=>x.n==='Pactbound Zealots'); l.detachments=[d.id]; l.disposition=d.fd?.[0];
+  const U=n=>f.units.find(u=>u.n===n).id;
+  l.units=[{uid:'a',unitId:U('Legionaries'),name:'Legionaries',cost:0,wg:{}},{uid:'b',unitId:U('Chaos Lord'),name:'Chaos Lord',cost:0,wg:{},attachTo:'a'},{uid:'c',unitId:U('Sorcerer'),name:'Sorcerer',cost:0,wg:{}},{uid:'d',unitId:U('Chaos Lord On Juggernaut'),name:'Juggernaut Lord',cost:0,wg:{}}]; });
+await p.locator('[data-act=tab][data-tab=battle]').click(); await p.waitForTimeout(200); await p.locator('[data-act=tab][data-tab=army]').click(); await p.waitForTimeout(400);
+console.log('rows:', (await p.locator('.entry').allInnerTexts()).map(x=>x.replace(/\s+/g,' ')).join(' || '));
+await p.locator('.entry:has-text("Sorcerer")').click(); await p.waitForTimeout(300);
+await p.locator('[data-act=entryTab][data-v=opts]').click(); await p.waitForTimeout(300);
+console.log('sorcerer chips:', (await p.locator('[data-act=setMark]').allInnerTexts()).join(','));
+await p.goBack(); await p.waitForTimeout(300);
+await p.evaluate(() => { const l=window.__muster.S.lists.at(-1); l.units[0].mark='KHORNE'; l.units[1].mark='NURGLE'; });
+await p.locator('[data-act=tab][data-tab=battle]').click(); await p.waitForTimeout(200); await p.locator('[data-act=tab][data-tab=army]').click(); await p.waitForTimeout(400);
+await p.locator('.entry:has-text("Legionaries")').first().click(); await p.waitForTimeout(300);
+console.log('kw:', (await p.locator('.kwbox').first().innerText()).replace(/\s+/g,' ').slice(0,200));
+console.log('issues:', await p.evaluate(()=>{const m=window.__muster;const l=m.S.lists.at(-1);return m.validate? m.validate(l,m.factions.get('CSM')).map(x=>x.msg).join(' | '):'no validate export'}));
+await p.screenshot({path:'/tmp/mk.png'}); console.log('errors', errs); await b.close();

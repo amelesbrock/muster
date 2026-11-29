@@ -29,6 +29,7 @@ const S = {
   settings: {
     caps: { primary: 50, secondary: 45, secondaryRound: 15, battleReady: 10, total: 100 },
     showLegends: false,
+    keepAwake: true,
   },
   strat: { side: 'mine', listId: '', oppFaction: '', oppDets: [], allDets: false, core: true, phase: '', turn: '', q: '', open: {} },
   showIssues: true,
@@ -257,6 +258,18 @@ function validate(l, f) {
   const dp = listDp(l, f);
   if (!l.detachments.length) out.push({ level: 'warn', msg: 'No detachment chosen.' });
   if (dp > L.dp) out.push({ level: 'error', msg: `Detachments cost ${dp} DP — limit is ${L.dp}.` });
+  // per-unit detachment keyword (e.g. Marks of Chaos): every eligible unit needs one, attached characters must match
+  for (const e of l.units) {
+    const u = f.unitById.get(e.unitId);
+    const mi = markInfo(u, l, f);
+    if (!mi) continue;
+    const mk = entryMark(e, u, l, f);
+    if (!mk) out.push({ level: 'warn', msg: `${e.name}: pick a keyword for ${mi.name}.` });
+    const host = e.attachTo && l.units.find((x) => x.uid === e.attachTo);
+    const hu = host && f.unitById.get(host.unitId);
+    const hm = hu && markInfo(hu, l, f) ? entryMark(host, hu, l, f) : '';
+    if (mk && hm && mk !== hm) out.push({ level: 'error', msg: `${e.name} (${titleKw(mk)}) can't lead ${host.name} (${titleKw(hm)}) — ${mi.name} must match.` });
+  }
   const tagSeen = new Map();
   for (const id of l.detachments) {
     const d = f.detById.get(id);
@@ -844,6 +857,8 @@ function entryRow(e, l, f) {
   const co = u && costOpt(u, e, l);
   if (co && co.step) sub.push(`<span class="warn">${esc(co.step)}</span>`);
   if (en) sub.push(`✦ ${esc(en.n)}`);
+  const mk = u && markInfo(u, l, f);
+  if (mk && !mk.own) sub.push(e.mark && mk.allowed.includes(e.mark) ? `◈ ${esc(titleKw(e.mark))}` : `<span class="warn">◈ pick ${esc(mk.name)}</span>`);
   const ws = u ? wargearSummary(e, u, l) : '';
   if (ws) sub.push(esc(ws));
   if (e.notes) sub.push(esc(e.notes.split('\n')[0]));
@@ -997,6 +1012,49 @@ function addUnit(id) {
 }
 
 // entry editor — the unit screen: options, wargear and the full datasheet
+// Detachments that make you pick a keyword per unit (e.g. CSM Pactbound Zealots: Marks of Chaos)
+const detKwCache = new Map();
+function detKeywordChoices(l, f) {
+  const out = [];
+  for (const id of l.detachments) {
+    const d = f.detachments.find((x) => x.id === id);
+    if (!d) continue;
+    if (!detKwCache.has(d.id)) {
+      let rule = null;
+      for (const r of d.rules || []) {
+        const t = plain(r.d || '').replace(/\s+/g, ' ');
+        const m = /select one for that unit and note it on your Army Roster:\s*(.+?)\.\s+(?=[A-Z][a-z])/.exec(t);
+        if (!m) continue;
+        const of = (/when you select an? ([A-Z][A-Z \-’']+?) unit/.exec(t) || [])[1] || '';
+        const noPsy = (/cannot select the ([A-Z][A-Z \-]+?) keyword for a Psyker/i.exec(t) || [])[1] || '';
+        rule = { det: d.n, name: r.n || d.n, opts: m[1].split(/[.,]\s*/).map((x) => x.trim()).filter(Boolean), of: of.trim(), noPsy: noPsy.trim(), epicOk: !/not an EPIC HERO/i.test(t) };
+        break;
+      }
+      detKwCache.set(d.id, rule);
+    }
+    const r = detKwCache.get(d.id);
+    if (r) out.push(r);
+  }
+  return out;
+}
+const hasKw = (u, k) => [...u.kw, ...(u.fkw || [])].some((x) => x.toUpperCase() === k.toUpperCase());
+// what a unit needs to pick, or null: { name, opts (allowed), own (keyword it already has) }
+function markInfo(u, l, f) {
+  if (!u) return null;
+  for (const r of detKeywordChoices(l, f)) {
+    if (r.of && !hasKw(u, r.of)) continue;
+    const own = r.opts.find((k) => hasKw(u, k));
+    if (own) return { ...r, own, allowed: [] };
+    if (u.epic && !r.epicOk) continue;
+    return { ...r, own: '', allowed: r.opts.filter((k) => !(r.noPsy && k === r.noPsy && hasKw(u, 'PSYKER'))) };
+  }
+  return null;
+}
+const entryMark = (e, u, l, f) => {
+  const mi = markInfo(u, l, f);
+  return mi ? mi.own || (mi.allowed.includes(e.mark) ? e.mark : '') : '';
+};
+const titleKw = (k) => k.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 function eligibleEnh(u, l, f) {
   if (!u || u.epic) return [];
   return f.enhancements.filter((x) => l.detachments.includes(x.det) && (u.enh.length ? u.enh.includes(x.id) : u.character && !x.up) && enhRestrictOk(x, u));
@@ -1070,7 +1128,11 @@ function editEntry(entryUid) {
         if (u.sup && sup) return `<span class="warn small">has ${esc(sup.name)}</span>`;
         return `<span class="muted small">${entryPts(h, f, l)} pts</span>`;
       };
-      const optionsPart = `        ${u.c.length > 1 ? `<label class="lbl">Unit size</label><div class="chips">${u.c.map((c, i) => {
+      const mi = markInfo(u, l, f);
+      const markPart = mi
+        ? `<h3 class="ds-h kwh">${esc(mi.name)}</h3>${mi.own ? `<p class="small muted">Already has <b>${esc(titleKw(mi.own))}</b>.</p>` : `<p class="small muted">${esc(mi.det)}: pick one keyword for this unit.</p><div class="chips">${mi.allowed.map((k) => `<button class="chip ${e.mark === k ? 'on' : ''}" data-act="setMark" data-uid="${e.uid}" data-v="${esc(k)}">${esc(titleKw(k))}</button>`).join('')}</div>`}`
+        : '';
+      const optionsPart = `${markPart}        ${u.c.length > 1 ? `<label class="lbl">Unit size</label><div class="chips">${u.c.map((c, i) => {
           const need = c.models ? blocksFor(u, c.models) : 0;
           const tight = hasCollection() && need && need > freeBlocks(u, e, l, f) ? 'short' : '';
           return `<button class="chip ${(e.cost || 0) === i ? 'on' : ''} ${tight}" data-act="setCost" data-uid="${e.uid}" data-v="${i}">${esc(c.d)} · ${c.pts}${hasCollection() && need > 1 ? ` <span class="small">(${need}×${blockSize(u)})</span>` : ''}</button>`;
@@ -1095,7 +1157,7 @@ function editEntry(entryUid) {
         <div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { build: true })}</div>`;
       const ws = wargearSummary(e, u, l);
       const en = e.enh && f.enhById.get(e.enh);
-      const sheetPart = `${ws ? `<p class="small loadout">Loadout: <b>${esc(ws)}</b></p>` : ''}${en ? `<div class="rule enh-rule"><b>✦ Enhancement: ${esc(en.n)}</b><div>${rich(en.d)}</div></div>` : ''}<div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { play: true, mods: enhMods(en), attached: l.units.filter((x) => x.attachTo === e.uid).map((x) => f.unitById.get(x.unitId)).filter(Boolean) })}</div>`;
+      const sheetPart = `${ws ? `<p class="small loadout">Loadout: <b>${esc(ws)}</b></p>` : ''}${en ? `<div class="rule enh-rule"><b>✦ Enhancement: ${esc(en.n)}</b><div>${rich(en.d)}</div></div>` : ''}<div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { play: true, mark: entryMark(e, u, l, f), mods: enhMods(en), attached: l.units.filter((x) => x.attachTo === e.uid).map((x) => f.unitById.get(x.unitId)).filter(Boolean) })}</div>`;
       return `${head(e.name)}<div class="sheet-body">
         <div class="row"><div class="big-pts grow">${entryPts(e, f, l)} <span>pts</span></div>${e.warlord ? '<span class="tag big">♛ Warlord</span>' : ''}</div>
         ${co.step ? `<p class="warn small">${esc(co.step)} — this is copy ${copyNo(e, l)} of this datasheet.</p>` : ''}
@@ -1114,7 +1176,7 @@ function wargearHtml(e, u, wg, models) {
   return `<label class="lbl">Wargear options <span class="muted">· ${models} models</span></label>
   ${wg.opts
     .map((o) => {
-      const max = optionMax(o, models);
+      const max = optionMax(o, models, u);
       const chosen = sel[o.i] || {};
       const used = Object.values(chosen).reduce((a, b) => a + (+b || 0), 0);
       const sMax = starMax(o, models);
@@ -1386,7 +1448,7 @@ function datasheet(u, f, counts, opts = {}) {
   ${(u.cx || []).map((st) => `<div class="muted small mt">${esc(st.label)}</div><div class="chips">${st.rows.map((c) => `<span class="chip static">${esc(c.d)} · <b>+${c.pts}</b></span>`).join('')}</div>`).join('')}
   ${(u.cs || []).map((st) => `<div class="muted small mt">${esc(st.label)}</div><div class="chips">${st.rows.map((c) => `<span class="chip static">${esc(c.d)} · <b>${c.pts}</b></span>`).join('')}</div>`).join('')}`}
   <h3 class="ds-h kwh">Keywords</h3>
-  <div class="kwbox"><div><span class="kwl">Keywords</span> ${esc(u.kw.join(', ') || '—')}</div>
+  <div class="kwbox"><div><span class="kwl">Keywords</span> ${esc(u.kw.join(', ') || '—')}${opts.mark ? `, <b class="mod">${esc(titleKw(opts.mark))}</b>` : ''}</div>
     ${u.mkw.length ? `<div class="small">${u.mkw.map((m) => esc(m)).join('<br>')}</div>` : ''}
     <div><span class="kwl">Faction</span> ${esc(u.fkw.join(', ') || '—')}</div></div>
   ${u.src ? `<p class="muted small">Source: ${esc(u.src)}</p>` : ''}
@@ -1524,7 +1586,11 @@ async function hydrateStrats() {
   if ((st.side === 'core' || st.core) && S.core) {
     // core stratagems only (no 0 CP Challenger cards, no movement abilities); the later copy wins when a name was respelled
     const seen = new Map();
-    for (const s of S.core.stratagems) if (/stratagem/i.test(s.type) && !/challenger/i.test(s.type) && s.cp !== '' && +s.cp > 0) seen.set(s.n.replace(/[^A-Z]/gi, '').toUpperCase(), s);
+    // the 11th edition core rules list the current core stratagems (chapter 15); Wahapedia still carries some
+    // retired 10th edition ones (Tank Shock, Grenade, Go to Ground…), so only keep the names the rules list
+    const nk = (n) => n.replace(/[^A-Z]/gi, '').toUpperCase();
+    const current = new Set((S.core.coreRules || []).filter((r) => /^15\./.test(r.num)).map((r) => nk(r.n)));
+    for (const s of S.core.stratagems) if (/stratagem/i.test(s.type) && !/challenger/i.test(s.type) && s.cp !== '' && +s.cp > 0 && (current.size < 5 || current.has(nk(s.n)))) seen.set(nk(s.n), s);
     list.push(...[...seen.values()].map((s) => ({ ...s, isCore: true })));
   }
   const q = st.q.toLowerCase();
@@ -1934,8 +2000,11 @@ function settingsSheet() {
       const idx = S.index;
       const names = (id) => idx?.factions.find((x) => x.id === id)?.n || id;
       return `${head('Settings')}<div class="sheet-body">
-      <h3 class="sec flush">Game data</h3>
-      <p class="small">${idx ? `Data built <b>${fmtDate(idx.built)}</b>${idx.wahapediaUpdate ? ` (Wahapedia updated ${esc(idx.wahapediaUpdate)})` : ''}.` : 'No data downloaded yet.'} The site refreshes it every night.</p>
+      <h3 class="sec flush">Screen</h3>
+      <label class="toggle"><input type="checkbox" data-act="toggleAwake" ${S.settings.keepAwake ? 'checked' : ''}><span>Keep the screen on while Muster is open</span></label>
+      <p class="small muted">${wake.supported ? (wake.active ? 'On — the screen won’t sleep while Muster is in front.' : S.settings.keepAwake ? 'Will switch on the next time you tap the app.' : 'Off — your phone’s normal sleep timer applies.') : 'This phone’s browser can’t keep the screen on (iPhone: update iOS, or set Settings → Display &amp; Brightness → Auto-Lock to Never during games).'}</p>
+      <h3 class="sec">Game data</h3>
+      <p class="small">${idx ? `Data built <b>${fmtDate(idx.built)}</b>${idx.wahapediaUpdate ? ` (Wahapedia updated ${esc(idx.wahapediaUpdate)})` : ''}.` : 'No data downloaded yet.'} The site refreshes it once a month.</p>
       <button class="btn primary block" data-act="updateData">↻ Update data on this phone</button>
       <div class="stack tight">${S.cached.map((id) => `<div class="dl-row"><span>${esc(names(id))}</span><button class="icon small" data-act="removeFaction" data-id="${id}" aria-label="Remove">✕</button></div>`).join('') || '<p class="muted small">No factions saved yet.</p>'}</div>
       <h3 class="sec">Scoring caps</h3>
@@ -2193,6 +2262,12 @@ const A = {
     const l = curList();
     $('#pickResults').innerHTML = pickerResults(factions.get(l.factionId), l);
   },
+  toggleAwake: (el) => {
+    S.settings.keepAwake = el.checked;
+    save('settings');
+    wake.sync();
+    rerenderTopSheet();
+  },
   toggleLegends: (el) => {
     S.settings.showLegends = el.checked;
     save('settings');
@@ -2252,6 +2327,14 @@ const A = {
     e.enh = el.dataset.v;
     e.lastPts = entryPts(e, factions.get(curList().factionId), curList());
     touch(curList());
+    rerenderTopSheet();
+  },
+  setMark: (el) => {
+    const l = curList();
+    const e = l.units.find((x) => x.uid === el.dataset.uid);
+    e.mark = e.mark === el.dataset.v ? '' : el.dataset.v;
+    touch(l);
+    rerender();
     rerenderTopSheet();
   },
   enhInfo: (el) => {
@@ -2846,6 +2929,33 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 
 // ================================================================= boot
+// ---------------------------------------------------------------- Keep the screen awake
+// Screen Wake Lock: released by the browser whenever the app is hidden, so take it again on return
+const wake = {
+  lock: null,
+  get supported() {
+    return 'wakeLock' in navigator;
+  },
+  get active() {
+    return !!(this.lock && !this.lock.released);
+  },
+  async sync() {
+    if (!this.supported) return;
+    const want = S.settings.keepAwake && document.visibilityState === 'visible';
+    try {
+      if (want && !this.active) this.lock = await navigator.wakeLock.request('screen');
+      else if (!want && this.active) {
+        await this.lock.release();
+        this.lock = null;
+      }
+    } catch {
+      // refused (e.g. battery saver, or no tap yet): try again on the next tap
+    }
+  },
+};
+document.addEventListener('visibilitychange', () => wake.sync());
+document.addEventListener('pointerup', () => { if (S.settings.keepAwake && !wake.active) wake.sync(); }, { passive: true });
+
 async function boot() {
   const [lists, games, settings, idx, core, coll] = await Promise.all([store.get('kv', 'lists'), store.get('kv', 'games'), store.get('kv', 'settings'), data.cachedIndex(), data.cachedCore(), store.get('kv', 'collection')]);
   S.collection = coll || {};
@@ -2856,7 +2966,7 @@ async function boot() {
     S.activeGameId = settings.activeGameId || null;
     const oldCaps = settings.caps || {};
     if (oldCaps.secondary === 40 && oldCaps.secondaryRound == null) oldCaps.secondary = 45; // 10th edition default → 11th
-    S.settings = { ...S.settings, showLegends: !!settings.showLegends, caps: { ...S.settings.caps, ...oldCaps } };
+    S.settings = { ...S.settings, showLegends: !!settings.showLegends, keepAwake: settings.keepAwake !== false, caps: { ...S.settings.caps, ...oldCaps } };
     if (settings.strat) S.strat = { ...S.strat, ...settings.strat, open: {}, q: '' };
   }
   S.index = idx || null;
@@ -2867,6 +2977,7 @@ async function boot() {
   if (S.strat.oppFaction) await getFaction(S.strat.oppFaction);
   if (activeGame()) S.tab = 'battle';
   render();
+  wake.sync();
   store.requestPersistence();
   // refresh the faction index quietly in the background
   // when the site has newer data than this phone (monthly), refresh saved factions quietly
@@ -2898,4 +3009,4 @@ boot().catch((e) => {
 });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
 
-window.__muster = { enhMods, fxSummary, enhRestrictOk, detectTrackers, S, factions, validate, listPts, listDp, encodeList, decodeList };
+window.__muster = { markInfo, enhMods, fxSummary, enhRestrictOk, detectTrackers, S, factions, validate, listPts, listDp, encodeList, decodeList };
