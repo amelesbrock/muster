@@ -2,7 +2,7 @@
 // Data: Wahapedia export, compiled at build time into ./data (see scripts/compile.py).
 import * as store from './store.js';
 import * as data from './data.js';
-import { weaponCounts, wargearPts, optionMax, starMax } from './wargear.js';
+import { weaponCounts, wargearPts, optionMax, starMax, modelTypes } from './wargear.js';
 
 // ================================================================= state
 const SIZES = {
@@ -1157,7 +1157,7 @@ function editEntry(entryUid) {
         <div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { build: true })}</div>`;
       const ws = wargearSummary(e, u, l);
       const en = e.enh && f.enhById.get(e.enh);
-      const sheetPart = `${ws ? `<p class="small loadout">Loadout: <b>${esc(ws)}</b></p>` : ''}${en ? `<div class="rule enh-rule"><b>✦ Enhancement: ${esc(en.n)}</b><div>${rich(en.d)}</div></div>` : ''}<div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { play: true, mark: entryMark(e, u, l, f), mods: enhMods(en), attached: l.units.filter((x) => x.attachTo === e.uid).map((x) => f.unitById.get(x.unitId)).filter(Boolean) })}</div>`;
+      const sheetPart = `${ws ? `<p class="small loadout">Loadout: <b>${esc(ws)}</b></p>` : ''}${en ? `<div class="rule enh-rule"><b>✦ Enhancement: ${esc(en.n)}</b><div>${rich(en.d)}</div></div>` : ''}<div class="ds-inline">${datasheet(u, f, wg.parsed && [...wg.counts.values()].some((c) => c > 0) ? wg.counts : null, { play: true, mark: entryMark(e, u, l, f), det: detEffects(u, l, f), mods: detEffects(u, l, f).reduce((m, x) => mergeMods(m, x.mods), enhMods(en)), attached: l.units.filter((x) => x.attachTo === e.uid).map((x) => f.unitById.get(x.unitId)).filter(Boolean) })}</div>`;
       return `${head(e.name)}<div class="sheet-body">
         <div class="row"><div class="big-pts grow">${entryPts(e, f, l)} <span>pts</span></div>${e.warlord ? '<span class="tag big">♛ Warlord</span>' : ''}</div>
         ${co.step ? `<p class="warn small">${esc(co.step)} — this is copy ${copyNo(e, l)} of this datasheet.</p>` : ''}
@@ -1206,12 +1206,14 @@ function enhMods(en) {
   if (!en) return null;
   let full = plain(en.d).replace(/[’]/g, "'").replace(/\s+/g, ' ');
   // a menu of options ("select one of the abilities below") is chosen in game, so it never changes the printed profile
-  const menu = full.search(/select one of|one of the following|choose one/i);
+  const menu = full.search(/select one (?:of|from)|one of the following|choose one|from the list below/i);
   if (menu >= 0) full = full.slice(0, menu);
   // only permanent effects change the profile: skip sentences that depend on a trigger or timing
   const COND = /\b(while|until|if|each time|once per|when|after|at the start|at the end|instead|that weapon)\b/i;
   const sentences = full.split(/(?<=[.!])\s*(?=[A-Z+\-\d])/);
-  const t = sentences.filter((x) => !COND.test(x)).join(' ');
+  // a conditional lead-in ending in a colon ("…until the end of the phase: …") governs everything after it
+  const cut = sentences.findIndex((x) => COND.test(x) && /:/.test(x));
+  const t = (cut >= 0 ? sentences.slice(0, cut) : sentences).filter((x) => !COND.test(x)).join(' ');
   const mods = { name: en.n, w: { melee: {}, ranged: {}, psychic: {} }, kw: { melee: [], ranged: [], psychic: [] }, stat: {}, set: {}, inv: '', invCond: '' };
   let any = false;
   const kinds = (k) => (k ? [k.trim().toLowerCase()] : ['melee', 'ranged']);
@@ -1393,6 +1395,85 @@ function buildInfo(u) {
   ${(u.cs || []).map((st) => `<div class="muted small mt">${esc(st.label)}</div><div class="chips">${st.rows.map((c) => `<span class="chip static">${esc(c.d)} · <b>${c.pts}</b></span>`).join('')}</div>`).join('')}`;
 }
 
+// ---------------------------------------------------------------- Detachment rules on the datasheet
+// Which detachment rules reach this unit, a few shorthand chips for each ("Re-roll 1s to hit"), and any
+// permanent stat changes. Rules that name keywords only apply to units with one of them.
+const UPPER_GROUP = /\b[A-Z][A-Z’'\-]+(?:[ /][A-Z][A-Z’'\-]+)*\b/g;
+function ruleTargets(text, f) {
+  const facW = new Set((f.units[0]?.fkw || []).flatMap((k) => k.toLowerCase().split(/\s+/)));
+  const skip = /^(WHEN|TARGET|EFFECT|RESTRICTIONS|CP|OC|AP|D|A|S|T|W|M|BS|WS|LD|SV|I|II|III|IV|V|VP)$/;
+  const groups = [];
+  for (const m of text.matchAll(UPPER_GROUP)) {
+    const g = m[0].trim();
+    if (g.length < 3 || skip.test(g)) continue;
+    // weapon abilities in square brackets are effects, not targets
+    if (text[m.index - 1] === '[') continue;
+    const opts = g.split('/').map((x) => x.toLowerCase().replace(/[’]/g, "'").split(/\s+/).filter((w) => !facW.has(w))).filter((w) => w.length);
+    if (opts.length) groups.push(opts);
+  }
+  return groups;
+}
+function shortChips(text) {
+  const t = text.replace(/[’]/g, "'");
+  const out = [];
+  const add = (x) => { if (!out.includes(x)) out.push(x); };
+  for (const m of t.matchAll(/re-roll (?:the )?(hit|wound|damage|advance|charge|saving throw|save|battle-shock|desperate escape)(?: roll)?s?(?: rolls?)?( of 1)?/gi))
+    add(`Re-roll ${m[2] ? '1s ' : ''}${m[1].toLowerCase().replace('saving throw', 'save')}${m[2] ? '' : 's'}`.replace('1s hit', '1s to hit').replace('1s wound', '1s to wound'));
+  for (const m of t.matchAll(/add 1 to the (hit|wound|advance|charge|armour saving throw|saving throw|damage) roll/gi)) add(`+1 to ${m[1].toLowerCase().replace(/(armour )?saving throw/, 'save')}`);
+  for (const m of t.matchAll(/subtract 1 from the (hit|wound|damage) roll/gi)) add(`−1 to ${m[1].toLowerCase()} (vs them)`);
+  for (const m of t.matchAll(/feel no pain (\d)\+/gi)) add(`Feel No Pain ${m[1]}+`);
+  for (const m of t.matchAll(/(\d)\+ invulnerable save/gi)) add(`${m[1]}+ invuln`);
+  for (const m of t.matchAll(/\[([A-Z][A-Z \-]+(?: \d\+?)?)\]/g)) add(`[${m[1]}]`);
+  for (const m of t.matchAll(/(?:have|has|gets?) ([+-]\d+"?) (M|T|W|OC|Ld|Sv|S|A|AP|D|BS|WS)\b/g)) add(`${m[1]} ${m[2]}`);
+  if (/benefit of cover/i.test(t)) add('Benefit of Cover');
+  if (/(?:advanced|advance)[^.]{0,60}(?:shoot|declare a charge)|eligible to (?:shoot|declare a charge)[^.]{0,40}advanced/i.test(t)) add('Advance & shoot/charge');
+  if (/fell back[^.]{0,40}(?:shoot|declare a charge)|eligible to (?:shoot|declare a charge)[^.]{0,40}fell back/i.test(t)) add('Fall back & shoot/charge');
+  if (/lethal hits/i.test(t) && !out.some((x) => /LETHAL/.test(x))) add('Lethal Hits');
+  if (/sustained hits/i.test(t) && !out.some((x) => /SUSTAINED/.test(x))) add('Sustained Hits');
+  if (/devastating wounds/i.test(t) && !out.some((x) => /DEVASTATING/.test(x))) add('Devastating Wounds');
+  return out.slice(0, 6);
+}
+const detEffCache = new Map();
+function detEffects(u, l, f) {
+  if (!u || !l) return [];
+  const out = [];
+  const unitW = new Set([...u.kw, ...(u.mkw || []), ...(u.fkw || []), u.n].flatMap((k) => k.toLowerCase().replace(/[’]/g, "'").replace(/^[^:]*:\s*/, '').split(/\s+/)));
+  for (const id of l.detachments || []) {
+    const d = f.detById.get(id);
+    if (!d) continue;
+    for (const r of d.rules || []) {
+      const key = d.id + '|' + (r.n || '');
+      if (!detEffCache.has(key)) {
+        const text = plain(r.d || '').replace(/\s+/g, ' ').trim();
+        detEffCache.set(key, { det: d.n, n: r.n || d.n, d: r.d || '', text, chips: shortChips(text), targets: ruleTargets(text, f), mods: enhMods({ n: r.n || d.n, d: (r.d || '').replace(/Friendly [A-Z][^ ]*(?: [A-Z][^ ]*)* (models|units)/g, 'This unit') }) });
+      }
+      const e = detEffCache.get(key);
+      if (!e.text) continue;
+      const applies = !e.targets.length || e.targets.some((opts) => opts.some((ws) => ws.every((w) => unitW.has(w))));
+      if (applies) out.push(e);
+    }
+  }
+  return out;
+}
+function mergeMods(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const m = JSON.parse(JSON.stringify(a));
+  m.name = a.name + ' + ' + b.name;
+  for (const k of ['melee', 'ranged', 'psychic']) {
+    for (const [s, n] of Object.entries(b.w[k])) m.w[k][s] = (m.w[k][s] || 0) + n;
+    m.kw[k].push(...b.kw[k]);
+  }
+  for (const [s, n] of Object.entries(b.stat)) m.stat[s] = (m.stat[s] || 0) + n;
+  Object.assign(m.set, b.set);
+  if (b.inv && !m.inv) Object.assign(m, { inv: b.inv, invCond: b.invCond });
+  return m;
+}
+function detBlock(list) {
+  if (!list || !list.length) return '';
+  return `<h3 class="ds-h det">⚑ Detachment</h3>${list.map((e) => `<details class="detfx"><summary><b>${esc(e.n)}</b>${e.det !== e.n ? `<span class="muted small"> · ${esc(e.det)}</span>` : ''}${e.chips.length ? `<div class="chips tight">${e.chips.map((c) => `<span class="chip static det">${esc(c)}</span>`).join('')}</div>` : `<div class="small muted">${esc(e.text.slice(0, 110))}${e.text.length > 110 ? '…' : ''}</div>`}</summary><div class="rule">${rich(e.d)}</div></details>`).join('')}`;
+}
+
 // datasheet (counts: Map of weapon name -> number carried, or null to list every profile)
 function datasheet(u, f, counts, opts = {}) {
   if (opts.build) return buildInfo(u);
@@ -1430,6 +1511,7 @@ function datasheet(u, f, counts, opts = {}) {
   ${u.m.map((m) => `<tr><td class="mname">${u.m.length > 1 ? esc(m.n) : ''}</td>${['M', 'T', 'Sv', 'W', 'Ld', 'OC'].map((k) => (opts.mods && (opts.mods.stat[k] || opts.mods.set[k]) ? `<td class="mod">${esc(opts.mods.set[k] || bump(m[k], opts.mods.stat[k], k))}<sup>✦</sup></td>` : `<td>${esc(m[k] || '-')}</td>`)).join('')}</tr>`).join('')}
   ${opts.mods ? `<p class="small modnote">✦ Changed by ${esc(opts.mods.name)}</p>` : ''}</tbody></table>
   ${invStrip(u, f, opts.attached || [], opts.mods)}
+  ${detBlock(opts.det)}
   ${wt('ranged')}${wt('melee')}
   ${ab('Core').length ? `<h3 class="ds-h core">Core</h3><div class="rulechips">${chipList(ab('Core'))}</div>` : ''}
   ${ab('Faction').length ? `<h3 class="ds-h fac">Faction</h3><div class="rulechips">${chipList(ab('Faction'))}</div>` : ''}
@@ -1742,7 +1824,7 @@ function viewBattle() {
         <button class="secbtn" data-act="secSheet" data-i="${i}"><span class="muted small">${p.sec?.mode === 'fixed' ? 'Fixed' : 'Tactical'} secondaries</span>${secActive(p).map((n) => `<div class="secname">${esc(n)}</div>`).join('') || '<div class="muted small">Tap to choose / draw</div>'}</button>
         ${(!p.sec || p.sec.mode !== 'fixed') && secActive(p).length < 2 ? `<button class="btn small primary block draw-btn" data-act="secQuickDraw" data-i="${i}">🎲 Draw secondaries</button>` : ''}
         <label class="toggle small"><input type="checkbox" data-act="toggleBR" data-i="${i}" ${p.battleReady ? 'checked' : ''}><span>Battle ready (+${g.caps.battleReady})</span></label>
-        <div class="pc-links">${p.listId ? `<button class="link" data-act="openPlayerList" data-i="${i}">Army</button>` : ''}<button class="link" data-act="playerStrats" data-i="${i}">Stratagems</button></div>
+        <div class="pc-links">${p.listId ? `<button class="link" data-act="openPlayerList" data-i="${i}">Army</button>` : ''}<button class="link" data-act="playerStrats" data-i="${i}">Stratagems</button>${p.listId ? `<button class="link" data-act="woundOpen" data-i="${i}">Wounds${(() => { const w = woundSummary(p); return w ? ` <span class="muted">(${w})</span>` : ''; })()}</button>` : ''}</div>
       </div>`)
       .join('')}</div>
     ${trackersHtml(g)}
@@ -1987,6 +2069,86 @@ async function missionsBrowser() {
         body += list.map((c) => `<details class="mdet"><summary>${esc(c.n)}${c.fixed ? ' <span class="tag">Fixed values</span>' : ''}</summary>${cardHtml(c, MB.tab)}</details>`).join('');
       }
       return `${head('Missions & cards')}<div class="sheet-sub"><div class="chips scroll">${tabs.map(([k, n]) => `<button class="chip ${MB.tab === k ? 'on' : ''}" data-act="mbTab" data-v="${k}">${n}</button>`).join('')}</div></div><div class="sheet-body">${body}</div>`;
+    },
+    { tall: true }
+  );
+}
+
+// ---------------------------------------------------------------- Wound tracker
+// Each unit is a queue of models (most numerous type first); damage goes on the current model until it dies.
+// p.dmg[uid] = { dead: models removed, cur: wounds lost on the current model }
+function woundPool(e, u, l, f) {
+  const models = entryModels(e, u, l);
+  const en = e.enh && f.enhById.get(e.enh);
+  const bonus = (enhMods(en)?.stat?.W || 0) + detEffects(u, l, f).reduce((t, x) => t + (x.mods?.stat?.W || 0), 0);
+  const W = (m) => (parseInt(m?.W, 10) || 1) + bonus;
+  const types = u.m.length > 1 ? modelTypes(u, models) : null;
+  const pool = [];
+  if (types) {
+    const rows = [...types].map(([n, c]) => ({ c, m: u.m.find((m) => { const a = m.n.toLowerCase(); return a.includes(n) || n.includes(a.replace(/s$/, '')); }) || u.m[0] }));
+    rows.sort((a, b) => b.c - a.c);
+    for (const r of rows) for (let k = 0; k < r.c; k++) pool.push({ w: W(r.m), n: r.m.n });
+  } else for (let k = 0; k < models; k++) pool.push({ w: W(u.m[0]), n: u.m[0]?.n || u.n });
+  return pool;
+}
+function woundState(p, e, pool) {
+  const d = (p.dmg || {})[e.uid] || { dead: 0, cur: 0 };
+  const alive = Math.max(0, pool.length - d.dead);
+  const curM = pool[d.dead];
+  const left = curM ? curM.w - d.cur : 0;
+  const totalLeft = pool.slice(d.dead).reduce((t, m) => t + m.w, 0) - d.cur;
+  return { ...d, alive, curM, left, totalLeft, total: pool.reduce((t, m) => t + m.w, 0) };
+}
+function woundSummary(p) {
+  const l = S.lists.find((x) => x.id === p.listId);
+  const f = l && factions.get(l.factionId);
+  if (!f) return '';
+  let dead = 0;
+  for (const e of l.units) {
+    const u = f.unitById.get(e.unitId);
+    if (!u) continue;
+    if (woundState(p, e, woundPool(e, u, l, f)).alive === 0) dead++;
+  }
+  return dead ? `${dead} destroyed` : '';
+}
+function woundSheet(i) {
+  showSheet(
+    () => {
+      const g = activeGame();
+      const p = g && g.players[i];
+      const l = p && S.lists.find((x) => x.id === p.listId);
+      const f = l && factions.get(l.factionId);
+      if (!f) return `${head('Wounds')}<div class="sheet-body"><p class="muted">This player has no army list in Muster.</p></div>`;
+      const order = [];
+      for (const e of l.units) if (!(e.attachTo && l.units.some((x) => x.uid === e.attachTo))) {
+        order.push([e, false]);
+        for (const a of l.units.filter((x) => x.attachTo === e.uid)) order.push([a, true]);
+      }
+      const rows = order.map(([e, sub]) => {
+        const u = f.unitById.get(e.unitId);
+        if (!u) return '';
+        const pool = woundPool(e, u, l, f);
+        const st = woundState(p, e, pool);
+        const gone = st.alive === 0;
+        const single = pool.length === 1;
+        const dmgRange = u.dmg && /^(\d+)\s*-\s*(\d+)$/.exec(u.dmg.w);
+        const damaged = !gone && dmgRange && single && st.left >= +dmgRange[1] && st.left <= +dmgRange[2];
+        const pct = st.total ? Math.round((st.totalLeft / st.total) * 100) : 0;
+        return `<div class="wdrow ${gone ? 'gone' : ''} ${sub ? 'sub' : ''}">
+          <div class="wr-top"><div class="wr-name">${sub ? '↳ ' : ''}${esc(e.name || u.n)}</div>
+            <div class="wr-state">${gone ? '<b>Destroyed</b>' : single ? `<b>${st.left}</b>/${pool[0].w} W` : `<b>${st.alive}</b>/${pool.length} models`}</div></div>
+          <div class="wbar"><span style="width:${pct}%"></span></div>
+          ${!gone && !single ? `<div class="small muted">Current model${st.curM.n && u.m.length > 1 ? ` (${esc(st.curM.n)})` : ''}: ${st.left}/${st.curM.w} W</div>` : ''}
+          ${damaged ? `<div class="small warn">⚠ ${esc(u.dmg.d)}</div>` : ''}
+          <div class="wr-btns">
+            <button class="btn small" data-act="wnd" data-i="${i}" data-uid="${e.uid}" data-v="undo" ${st.dead || st.cur ? '' : 'disabled'}>↺ Heal 1</button>
+            ${gone ? '' : `${!single ? `<button class="btn small ghost" data-act="wnd" data-i="${i}" data-uid="${e.uid}" data-v="model">✖ Model</button>` : ''}<button class="btn small primary" data-act="wnd" data-i="${i}" data-uid="${e.uid}" data-v="hit">−1 W</button>`}
+          </div></div>`;
+      });
+      return `${head('Wounds · ' + esc(p.name))}<div class="sheet-body">
+        <p class="small muted">−1 W damages the current model; when it runs out the next model takes over. ✖ Model removes the current model outright (e.g. damage that doesn't carry over). Heal undoes the last wound.</p>
+        <div class="stack">${rows.join('')}</div>
+        <button class="btn ghost block mt" data-act="wndReset" data-i="${i}">Reset all wounds</button></div>`;
     },
     { tall: true }
   );
@@ -2672,6 +2834,50 @@ const A = {
     save('games');
     rerender();
   },
+  woundOpen: async (el) => {
+    const p = activeGame().players[+el.dataset.i];
+    const l = S.lists.find((x) => x.id === p.listId);
+    if (!l) return toast('That list was deleted');
+    await ensureFaction(l.factionId);
+    woundSheet(+el.dataset.i);
+  },
+  wnd: (el) => {
+    const g = activeGame();
+    const p = g.players[+el.dataset.i];
+    const l = S.lists.find((x) => x.id === p.listId);
+    const f = factions.get(l.factionId);
+    const e = l.units.find((x) => x.uid === el.dataset.uid);
+    const pool = woundPool(e, f.unitById.get(e.unitId), l, f);
+    p.dmg = p.dmg || {};
+    const d = p.dmg[e.uid] || { dead: 0, cur: 0 };
+    if (el.dataset.v === 'hit' && d.dead < pool.length) {
+      d.cur++;
+      if (d.cur >= pool[d.dead].w) {
+        d.dead++;
+        d.cur = 0;
+      }
+    } else if (el.dataset.v === 'model' && d.dead < pool.length) {
+      d.dead++;
+      d.cur = 0;
+    } else if (el.dataset.v === 'undo') {
+      if (d.cur > 0) d.cur--;
+      else if (d.dead > 0) {
+        d.dead--;
+        d.cur = pool[d.dead].w - 1;
+      }
+    }
+    p.dmg[e.uid] = d;
+    save('games');
+    rerenderTopSheet();
+    rerender();
+  },
+  wndReset: async (el) => {
+    if (!(await confirmBox('Reset all wounds for this player?'))) return;
+    activeGame().players[+el.dataset.i].dmg = {};
+    save('games');
+    rerenderTopSheet();
+    rerender();
+  },
   toggleBR: (el) => {
     activeGame().players[+el.dataset.i].battleReady = el.checked;
     save('games');
@@ -3009,4 +3215,4 @@ boot().catch((e) => {
 });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
 
-window.__muster = { markInfo, enhMods, fxSummary, enhRestrictOk, detectTrackers, S, factions, validate, listPts, listDp, encodeList, decodeList };
+window.__muster = { getFaction: ensureFaction, detEffects, markInfo, enhMods, fxSummary, enhRestrictOk, detectTrackers, S, factions, validate, listPts, listDp, encodeList, decodeList };

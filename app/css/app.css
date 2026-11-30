@@ -443,3 +443,20 @@ td.mod sup, .stats td.mod sup { font-size: 9px; color: var(--accent); }
 .enh-pick { flex: 1; display: flex; justify-content: space-between; gap: 10px; padding: 11px 12px; text-align: left; background: none; border: 0; color: inherit; font: inherit; }
 .enh-i { min-width: 44px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--accent); font-size: 1.05em; }
 .enh-d { padding: 2px 12px 10px; font-size: .92em; line-height: 1.45; }
+.ds-h.det { color: #7fb3e0; }
+.detfx { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 6px 0; background: var(--surface2); }
+.detfx summary { list-style: none; cursor: pointer; }
+.detfx summary::-webkit-details-marker { display: none; }
+.chips.tight { margin-top: 6px; gap: 4px; }
+.chip.det { background: rgba(127,179,224,.14); border-color: rgba(127,179,224,.4); color: #cfe3f5; font-size: .82em; padding: 3px 8px; }
+.wdrow { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface2); }
+.wdrow.sub { margin-left: 14px; border-left: 3px solid var(--accent); }
+.wdrow.gone { opacity: .5; }
+.wr-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.wr-name { font-weight: 600; }
+.wr-state b { font-size: 1.2em; }
+.wbar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); margin: 6px 0; overflow: hidden; }
+.wbar span { display: block; height: 100%; background: linear-gradient(90deg, #c0392b, #c9a14a); }
+.wr-btns { display: flex; gap: 6px; margin-top: 8px; }
+.wr-btns .btn { flex: 1; }
+.warn { color: #e0a84a; }
