@@ -54,6 +54,17 @@ const fmtDate = (iso) => {
 // Wahapedia descriptions are HTML: keep simple formatting, drop links, scripts and attributes
 const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'BR', 'P', 'UL', 'OL', 'LI', 'SPAN', 'DIV', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'SUP', 'SUB']);
 const sanCache = new Map();
+// Wahapedia sets keywords in a small-caps font, so its text has words like "MAgUS" or "INFANTRy" that look
+// right there but not here: upper-case any word that is already mostly capitals
+const CAPS_KEEP = new Set(['LoV', 'AdM', 'AoI']);
+function fixCaps(t) {
+  return t.replace(/[A-Za-z’']{3,}/g, (w) => {
+    if (CAPS_KEEP.has(w) || /^[A-Z]+s$/.test(w)) return w;
+    const up = (w.match(/[A-Z]/g) || []).length;
+    const lo = (w.match(/[a-z]/g) || []).length;
+    return lo && up / (up + lo) >= 0.6 ? w.toUpperCase() : w;
+  });
+}
 function rich(html) {
   if (!html) return '';
   if (sanCache.has(html)) return sanCache.get(html);
@@ -78,7 +89,8 @@ function rich(html) {
         if (keep.length) c.setAttribute('class', keep.join(' '));
         if (/ShowFluff|legend/.test(cls)) c.setAttribute('class', 'fluff');
         walk(c);
-      } else if (c.nodeType !== 3) c.remove();
+      } else if (c.nodeType === 3) c.nodeValue = fixCaps(c.nodeValue);
+      else c.remove();
     }
   };
   const root = doc.body.firstChild;
@@ -90,7 +102,7 @@ function rich(html) {
 }
 const plain = (html) => {
   const d = new DOMParser().parseFromString(`<div>${html || ''}</div>`, 'text/html');
-  return d.body.textContent || '';
+  return fixCaps(d.body.textContent || '');
 };
 
 let toastTimer;

@@ -10,6 +10,26 @@ D = 'site/data'
 csv.field_size_limit(10**9)
 
 
+
+# Wahapedia sets keywords in small caps, so the raw text has words like "MAgUS"/"INFANTRy": upper-case words
+# that are mostly capitals (text only; ids and keys untouched)
+_CAPS_KEEP = {'LoV', 'AdM', 'AoI'}
+def _fix_word(w):
+    if w in _CAPS_KEEP or re.fullmatch(r'[A-Z]+s', w):
+        return w
+    up = sum(c.isupper() for c in w); lo = sum(c.islower() for c in w)
+    return w.upper() if lo and up / (up + lo) >= 0.6 else w
+def fix_caps(o, key=''):
+    if isinstance(o, dict):
+        return {k: fix_caps(v, k) for k, v in o.items()}
+    if isinstance(o, list):
+        return [fix_caps(v, key) for v in o]
+    if isinstance(o, str) and key not in ('id', 'det', 'unitId', 'f', 'fid'):
+        # leave HTML tags/attributes alone
+        return re.sub(r"(<[^>]*>)|([A-Za-z\u2019']{3,})", lambda m: m.group(1) or _fix_word(m.group(2)), o)
+    return o
+
+
 def rows(name):
     p = f'{D}/{name}.csv'
     if not os.path.exists(p):
@@ -244,7 +264,7 @@ for fac in factions:
     out = {'id': fid, 'n': fac['name'], 'units': units, 'detachments': dets, 'enhancements': fac_enh,
            'stratagems': fac_str, 'abilities': refs, 'armyRules': list(army_rules.values()), 'crossovers': crossovers}
     with open(f'{D}/f/{fid}.json', 'w', encoding='utf-8') as fh:
-        json.dump(out, fh, ensure_ascii=False, separators=(',', ':'))
+        json.dump(fix_caps(out), fh, ensure_ascii=False, separators=(',', ':'))
     size = os.path.getsize(f'{D}/f/{fid}.json')
     index.append({'id': fid, 'n': fac['name'], 'units': len(units), 'detachments': len(dets), 'bytes': size})
     stats['units'] += len(units)
@@ -256,7 +276,7 @@ core = [strat(s) for s in strats if not s['faction_id'] and not s['detachment_id
 core = dedupe_strats(core)
 print('core', len(core), collections.Counter(s['type'] for s in core))
 with open(f'{D}/core.json', 'w', encoding='utf-8') as fh:
-    json.dump({'stratagems': core}, fh, ensure_ascii=False, separators=(',', ':'))
+    json.dump(fix_caps({'stratagems': core}), fh, ensure_ascii=False, separators=(',', ':'))
 
 last = rows('Last_update')
 manifest = json.load(open(f'{D}/manifest.json')) if os.path.exists(f'{D}/manifest.json') else {}
