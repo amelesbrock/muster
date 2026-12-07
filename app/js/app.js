@@ -637,8 +637,20 @@ function installBanner() {
 }
 
 // ---------------------------------------------------------------- Army: lists
+const isEnemy = (l) => l.owner === 'enemy';
+let listSide = 'mine';
+function listOptions(enemyFirst) {
+  const opt = (l) => `<option value="${l.id}">${esc(l.name)} (${esc(l.factionName)})</option>`;
+  const mine = S.lists.filter((l) => !isEnemy(l)).map(opt).join('');
+  const enemy = S.lists.filter(isEnemy).map(opt).join('');
+  const g = (label, x) => (x ? `<optgroup label="${label}">${x}</optgroup>` : '');
+  return enemyFirst ? g('Enemy lists', enemy) + g('My lists', mine) : g('My lists', mine) + g('Enemy lists', enemy);
+}
 function viewLists() {
+  const nMine = S.lists.filter((l) => !isEnemy(l)).length;
+  const nEnemy = S.lists.length - nMine;
   const cards = S.lists
+    .filter((l) => (listSide === 'enemy') === isEnemy(l))
     .slice()
     .sort((a, b) => (b.updated || 0) - (a.updated || 0))
     .map((l) => {
@@ -656,8 +668,9 @@ function viewLists() {
   return `<header class="top"><div class="brand"><span class="logo">◈</span> Muster</div><div class="grow"></div>${gear}</header>
   <main class="pad">${installBanner()}
     <button class="card coll-card" data-act="openCollection"><span class="coll-ico">📦</span><span class="grow"><b>My collection</b><br><span class="muted small">${hasCollection() ? `${Object.values(S.collection).reduce((t, x) => t + ((x.b ?? x.n) || 0), 0)} units across ${Object.values(S.collection).filter((x) => (x.b ?? x.n) > 0).length} datasheets` : 'Note the models you own, then build lists from them'}</span></span><span class="muted">›</span></button>
-    <div class="row gap"><button class="btn primary grow" data-act="newList">＋ New army list</button><button class="btn ghost" data-act="importList">Import</button></div>
-    ${cards ? `<div class="stack">${cards}</div>` : `<div class="empty"><div class="empty-ico">⚔</div><p>No army lists yet.</p><p class="muted">Pick a faction to start. Its datasheets, points, detachments and stratagems download to this phone so they work offline.</p></div>`}
+    <div class="seg" role="tablist"><button class="${listSide === 'mine' ? 'on' : ''}" data-act="listSide" data-v="mine">My lists${nMine ? ` · ${nMine}` : ''}</button><button class="${listSide === 'enemy' ? 'on' : ''}" data-act="listSide" data-v="enemy">Enemy lists${nEnemy ? ` · ${nEnemy}` : ''}</button></div>
+    <div class="row gap"><button class="btn primary grow" data-act="newList">＋ New ${listSide === 'enemy' ? 'enemy' : 'army'} list</button><button class="btn ghost" data-act="importList">Import</button></div>
+    ${cards ? `<div class="stack">${cards}</div>` : listSide === 'enemy' ? `<div class="empty"><div class="empty-ico">☠</div><p>No enemy lists yet.</p><p class="muted">Ask your opponent for their Muster share code (list ⋯ → Share code) and tap Import. Imported lists land here; you can track their wounds and stratagems in games.</p></div>` : `<div class="empty"><div class="empty-ico">⚔</div><p>No army lists yet.</p><p class="muted">Pick a faction to start. Its datasheets, points, detachments and stratagems download to this phone so they work offline.</p></div>`}
   </main>`;
 }
 
@@ -697,7 +710,7 @@ async function createList() {
     return toast(e.message);
   }
   const pts = d.pts || SIZES[d.size].pts;
-  const l = { id: uid(), name: d.name.trim() || `${f.n} ${pts}`, factionId: f.id, factionName: f.n, size: d.size, limits: { ...SIZES[d.size], pts }, detachments: [], disposition: '', units: [], created: Date.now(), updated: Date.now() };
+  const l = { id: uid(), name: d.name.trim() || `${f.n} ${pts}`, factionId: f.id, factionName: f.n, size: d.size, limits: { ...SIZES[d.size], pts }, detachments: [], disposition: '', units: [], owner: listSide, created: Date.now(), updated: Date.now() };
   delete l.limits.label;
   S.lists.push(l);
   await save('lists');
@@ -1565,6 +1578,7 @@ function listMenu() {
     <button data-act="renameList">✎ Rename</button>
     <button data-act="editLimits">◎ Battle size & limits</button>
     <button data-act="dupList">⧉ Duplicate list</button>
+    <button data-act="moveList">${isEnemy(l) ? '⇄ Move to My lists' : '⇄ Move to Enemy lists'}</button>
     <button class="danger-text" data-act="deleteList">🗑 Delete list</button></div>`);
 }
 
@@ -1640,7 +1654,7 @@ function stratCtxHtml(ctx) {
   const st = S.strat;
   if (ctx.none) return `<p class="muted">${esc(ctx.none)}</p>`;
   if (st.side === 'mine') {
-    return `<select data-bind="stList">${S.lists.map((l) => `<option value="${l.id}" ${l.id === st.listId ? 'selected' : ''}>${esc(l.name)} — ${esc(l.factionName)}</option>`).join('')}</select>`;
+    return `<select data-bind="stList">${[['My lists', S.lists.filter((l) => !isEnemy(l))], ['Enemy lists', S.lists.filter(isEnemy)]].filter(([, ls]) => ls.length).map(([g, ls]) => `<optgroup label="${g}">${ls.map((l) => `<option value="${l.id}" ${l.id === st.listId ? 'selected' : ''}>${esc(l.name)} — ${esc(l.factionName)}</option>`).join('')}</optgroup>`).join('')}</select>`;
   }
   if (st.side === 'opp') {
     const f = factions.get(st.oppFaction);
@@ -1884,11 +1898,11 @@ async function newGameSheet() {
   showSheet(
     () => `${head('New game')}<div class="sheet-body">
       <label class="lbl">You</label><input id="ngName0" value="Me">
-      <select id="ngList0" data-bind="ngList0"><option value="">No list</option>${S.lists.map((l) => `<option value="${l.id}">${esc(l.name)} (${esc(l.factionName)})</option>`).join('')}</select>
+      <select id="ngList0" data-bind="ngList0"><option value="">No list</option>${listOptions(false)}</select>
       <div class="grid2"><label class="small muted">Force Disposition<select id="ngFd0">${fdOpts(draft.fd0)}</select></label>
       <label class="small muted">Secondaries<select id="ngSec0"><option value="tactical">Tactical</option><option value="fixed">Fixed</option></select></label></div>
       <label class="lbl">Opponent</label><input id="ngName1" value="Opponent">
-      <select id="ngList1"><option value="">Their list isn't on this phone</option>${S.lists.map((l) => `<option value="${l.id}">${esc(l.name)} (${esc(l.factionName)})</option>`).join('')}</select>
+      <select id="ngList1"><option value="">Their list isn't on this phone</option>${listOptions(true)}</select>
       ${idx ? `<select id="ngFac1"><option value="">Opponent faction (for stratagems)…</option>${idx.factions.map((x) => `<option value="${x.id}">${esc(x.n)}</option>`).join('')}</select>` : ''}
       <div class="grid2"><label class="small muted">Force Disposition<select id="ngFd1">${fdOpts(draft.fd1)}</select></label>
       <label class="small muted">Secondaries<select id="ngSec1"><option value="tactical">Tactical</option><option value="fixed">Fixed</option></select></label></div>
@@ -2326,8 +2340,9 @@ const A = {
       return { uid: nu, unitId, cost, enh, warlord: !!wl, notes, ptsOverride: po ?? null, attachTo, ex: ex || [], wg: wg || {}, name: f.unitById.get(unitId)?.n || name, lastPts: 0 };
     });
     units.forEach((e) => (e.attachTo = map.get(e.attachTo) || ''));
-    const l = { id: uid(), name: d.n || 'Imported list', factionId: d.f, factionName: f.n, size: d.s || 'strike', limits: d.L || { ...SIZES.strike }, detachments: d.d || [], disposition: d.fd || '', units, created: Date.now(), updated: Date.now() };
+    const l = { id: uid(), name: d.n || 'Imported list', factionId: d.f, factionName: f.n, size: d.s || 'strike', limits: d.L || { ...SIZES.strike }, detachments: d.d || [], disposition: d.fd || '', units, owner: 'enemy', created: Date.now(), updated: Date.now() };
     S.lists.push(l);
+    listSide = 'enemy';
     await save('lists');
     S.tab = 'army';
     S.openListId = l.id;
@@ -2357,6 +2372,18 @@ const A = {
     delete l.limits.label;
     touch(l);
     rerenderTopSheet();
+  },
+  listSide: (el) => {
+    listSide = el.dataset.v;
+    render();
+  },
+  moveList: () => {
+    const l = curList();
+    l.owner = isEnemy(l) ? 'mine' : 'enemy';
+    touch(l);
+    closeSheet();
+    toast(isEnemy(l) ? 'Moved to Enemy lists' : 'Moved to My lists');
+    render();
   },
   dupList: () => {
     const l = curList();
