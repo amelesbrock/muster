@@ -154,9 +154,9 @@ const results = await page.evaluate(async () => {
   l.detachments = [host.id];
   const n1 = add(l, gc, 'Neophyte Hybrids', { cost: 1, wg: { 1: { 0: 2 } }, notes: 'magnetised' });
   add(l, gc, 'Primus', { attachTo: n1.uid, warlord: true });
-  const code = m.encodeList(l);
-  const back = m.decodeList(code);
-  T('share code round trip keeps units, wargear and attachments', back.u.length === 2 && JSON.stringify(back.u[0][10]) === JSON.stringify({ 1: { 0: 2 } }) && back.u[1][8] === n1.uid);
+  const code = await m.encodeList(l);
+  const back = await m.decodeList('Try my list! https://example/muster/#i=' + code + ' :)');
+  T('share link round trip keeps units, wargear and attachments', back.u.length === 2 && JSON.stringify(back.u[0][10]) === JSON.stringify({ 1: { 0: 2 } }) && back.u[1][8] === back.u[0][7] && back.u[0][4] === 'magnetised', code.length + ' chars');
   // 12 stratagem phases: every stratagem maps to at least one phase
   const core = await (await fetch('/data/core.json')).json();
   let unphased = 0;

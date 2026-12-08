@@ -443,16 +443,81 @@ function listAsText(l, f) {
   return lines.join('\n');
 }
 
-function encodeList(l) {
-  const d = { v: 2, n: l.name, f: l.factionId, s: l.size, L: l.limits, d: l.detachments, fd: l.disposition || '', u: l.units.map((e) => [e.unitId, e.cost || 0, e.enh || '', e.warlord ? 1 : 0, e.notes || '', e.name, e.ptsOverride ?? null, e.uid, e.attachTo || '', e.ex || [], e.wg || {}]) };
-  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(d))));
-  return 'MUSTER2:' + b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// Share codes. v3: compact arrays, deflate-compressed, base64url, sent as a link that imports on open:
+//   https://…/muster/#i=<code>     (older MUSTER2:<base64 JSON> codes still import)
+const SHARE_BASE = location.origin + location.pathname.replace(/index\.html$/, '');
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function pipe(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 }
-function decodeList(code) {
-  const raw = String(code || '').trim().replace(/^MUSTER2:/, '').replace(/\s+/g, '');
-  const d = JSON.parse(decodeURIComponent(escape(atob(raw.replace(/-/g, '+').replace(/_/g, '/')))));
-  if (d.v !== 2 || !d.f) throw new Error('bad');
-  return d;
+const trimArr = (a) => {
+  while (a.length && [null, '', 0, undefined].includes(a[a.length - 1]) || (a.length && Array.isArray(a[a.length - 1]) && !a[a.length - 1].length) || (a.length && a[a.length - 1] && typeof a[a.length - 1] === 'object' && !Array.isArray(a[a.length - 1]) && !Object.keys(a[a.length - 1]).length)) a.pop();
+  return a;
+};
+async function encodeList(l) {
+  const idx = new Map(l.units.map((e, k) => [e.uid, k]));
+  const lim = JSON.stringify(l.limits) === JSON.stringify(SIZES[l.size] || {}) ? 0 : l.limits;
+  const d = trimArr([3, l.name, l.factionId, l.size, l.detachments, l.disposition || '', l.units.map((e) => trimArr([e.unitId, e.cost || 0, e.enh || '', e.warlord ? 1 : 0, e.attachTo && idx.has(e.attachTo) ? idx.get(e.attachTo) + 1 : 0, e.wg || {}, e.ex || [], e.ptsOverride ?? null, e.notes || ''])), lim]);
+  const json = new TextEncoder().encode(JSON.stringify(d));
+  if ('CompressionStream' in window) {
+    try {
+      return 'z' + b64u(await pipe(json, new CompressionStream('deflate-raw')));
+    } catch {}
+  }
+  return 'j' + b64u(json);
+}
+async function shareLink(l) {
+  return SHARE_BASE + '#i=' + (await encodeList(l));
+}
+// Accepts a link, a bare code, or a whole pasted message containing either
+async function decodeList(text) {
+  text = String(text || '');
+  const old = /MUSTER2:([A-Za-z0-9_\-]+)/.exec(text);
+  if (old) {
+    const d = JSON.parse(decodeURIComponent(escape(atob(old[1].replace(/-/g, '+').replace(/_/g, '/')))));
+    if (d.v !== 2 || !d.f) throw new Error('bad');
+    return d;
+  }
+  const m = /#i=([zj][A-Za-z0-9_\-]+)/.exec(text) || /(?:^|\s)([zj][A-Za-z0-9_\-]{12,})(?:\s|$)/.exec(text.trim());
+  if (!m) throw new Error('bad');
+  const code = m[1];
+  let bytes = unb64u(code.slice(1));
+  if (code[0] === 'z') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
+  const a = JSON.parse(new TextDecoder().decode(bytes));
+  if (a[0] !== 3 || !a[2]) throw new Error('bad');
+  const units = (a[6] || []).map((u, k) => [u[0], u[1] || 0, u[2] || '', u[3] || 0, u[8] || '', '', u[7] ?? null, 'k' + k, u[4] ? 'k' + (u[4] - 1) : '', u[6] || [], u[5] || {}]);
+  return { v: 2, n: a[1], f: a[2], s: a[3] || 'strike', d: a[4] || [], fd: a[5] || '', L: a[7] || { ...(SIZES[a[3]] || SIZES.strike) }, u: units };
+}
+
+async function importFromText(code) {
+  let d;
+  try {
+    d = await decodeList(code);
+  } catch {
+    return toast("That isn't a Muster list link or code");
+  }
+  let f;
+  try {
+    f = await ensureFaction(d.f);
+  } catch (e) {
+    return toast(e.message);
+  }
+  const map = new Map();
+  const units = d.u.map(([unitId, cost, enh, wl, notes, name, po, oldUid, attachTo, ex, wg]) => {
+    const nu = uid();
+    map.set(oldUid, nu);
+    return { uid: nu, unitId, cost, enh, warlord: !!wl, notes, ptsOverride: po ?? null, attachTo, ex: ex || [], wg: wg || {}, name: f.unitById.get(unitId)?.n || name, lastPts: 0 };
+  });
+  units.forEach((e) => (e.attachTo = map.get(e.attachTo) || ''));
+  const l = { id: uid(), name: d.n || 'Imported list', factionId: d.f, factionName: f.n, size: d.s || 'strike', limits: d.L || { ...SIZES.strike }, detachments: d.d || [], disposition: d.fd || '', units, owner: 'enemy', created: Date.now(), updated: Date.now() };
+  S.lists.push(l);
+  listSide = 'enemy';
+  await save('lists');
+  S.tab = 'army';
+  S.openListId = l.id;
+  render();
+  toast('List imported');
 }
 
 // ================================================================= sheets
@@ -1573,7 +1638,7 @@ function listMenu() {
   const l = curList();
   showSheet(() => `${head(l.name)}<div class="sheet-body menu">
     <button data-act="shareText">📋 Share as text</button>
-    <button data-act="shareCode">🔗 Share code (for a friend's Muster)</button>
+    <button data-act="shareCode">🔗 Share link (opens in a friend's Muster)</button>
     <button data-act="stratsForList">📜 Stratagems for this list</button>
     <button data-act="renameList">✎ Rename</button>
     <button data-act="editLimits">◎ Battle size & limits</button>
@@ -2319,36 +2384,10 @@ const A = {
     rerender();
   },
   importList: async () => {
-    const code = await promptBox('Import list code', '', { placeholder: 'Paste a MUSTER2:… code', multiline: true, ok: 'Import' });
-    if (!code) return;
-    let d;
-    try {
-      d = decodeList(code);
-    } catch {
-      return toast("That isn't a Muster list code");
-    }
-    let f;
-    try {
-      f = await ensureFaction(d.f);
-    } catch (e) {
-      return toast(e.message);
-    }
-    const map = new Map();
-    const units = d.u.map(([unitId, cost, enh, wl, notes, name, po, oldUid, attachTo, ex, wg]) => {
-      const nu = uid();
-      map.set(oldUid, nu);
-      return { uid: nu, unitId, cost, enh, warlord: !!wl, notes, ptsOverride: po ?? null, attachTo, ex: ex || [], wg: wg || {}, name: f.unitById.get(unitId)?.n || name, lastPts: 0 };
-    });
-    units.forEach((e) => (e.attachTo = map.get(e.attachTo) || ''));
-    const l = { id: uid(), name: d.n || 'Imported list', factionId: d.f, factionName: f.n, size: d.s || 'strike', limits: d.L || { ...SIZES.strike }, detachments: d.d || [], disposition: d.fd || '', units, owner: 'enemy', created: Date.now(), updated: Date.now() };
-    S.lists.push(l);
-    listSide = 'enemy';
-    await save('lists');
-    S.tab = 'army';
-    S.openListId = l.id;
-    render();
-    toast('List imported');
+    const code = await promptBox('Import a list', '', { placeholder: 'Paste the link or code your friend sent', multiline: true, ok: 'Import' });
+    if (code) importFromText(code);
   },
+
   listMenu: () => listMenu(),
   renameList: async () => {
     const l = curList();
@@ -2417,9 +2456,18 @@ const A = {
     const l = curList();
     shareText(l.name, listAsText(l, factions.get(l.factionId)));
   },
-  shareCode: () => {
+  shareCode: async () => {
     const l = curList();
-    shareText(l.name, encodeList(l));
+    const link = await shareLink(l);
+    if (navigator.share) {
+      try {
+        await navigator.share({ url: link });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    copyText(link);
   },
   stratsForList: () => {
     S.strat.side = 'mine';
@@ -3223,6 +3271,16 @@ async function boot() {
   if (activeGame()) S.tab = 'battle';
   render();
   wake.sync();
+  if (/#i=/.test(location.hash)) {
+    const h = location.hash;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    if (ios && !standalone) {
+      // Safari and the home-screen app keep separate storage on iPhone: import inside the app instead
+      if (await confirmBox('To add this list to your Muster app: tap Copy, open Muster from your home screen, then Army → Import and paste.', 'Copy')) copyText(location.origin + location.pathname + h);
+    } else if (await confirmBox('Import the army list from this link? It will go into Enemy lists.', 'Import')) importFromText(h);
+  }
   store.requestPersistence();
   // refresh the faction index quietly in the background
   // when the site has newer data than this phone (monthly), refresh saved factions quietly
