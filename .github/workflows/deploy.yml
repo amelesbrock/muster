@@ -36,26 +36,6 @@ jobs:
         run: python3 scripts/missions.py
       - name: Compile weapon abilities
         run: python3 scripts/core_rules.py
-      - name: Verify December update (temporary)
-        run: |
-          python3 - <<'PY'
-          import json,re
-          chk={'GC':['Primus','Purestrain Genestealers','Aberrants','Abominant','Patriarch','Sanctus','Kelermorph','Goliath Rockgrinder','Neophyte Hybrids','Atalan Jackals','Achilles Ridgerunners','Acolyte Hybrids with Autopistols'],'AC':['Shield-Captain','Custodian Guard'],'NEC':['Immortals','Canoptek Doomstalker'],'LoV':['Hekaton Land Fortress','Hearthkyn Warriors'],'CSM':['Chaos Lord','Legionaries'],'AE':['Fire Dragons','Wraithguard'],'TS':['Rubric Marines']}
-          for fid,names in chk.items():
-              f=json.load(open('site/data/f/%s.json'%fid))
-              for n in names:
-                  u=[u for u in f['units'] if u['n']==n]
-                  if u: print('PTS',fid,n,[(r['models'],r['pts']) for r in u[0]['c']])
-          f=json.load(open('site/data/f/GC.json'))
-          for u in f['units']:
-              for w in u['w']:
-                  if re.search('mining tool|claws and talons|aberrant weapons|sledge|patriarch.s claws', w['n'], re.I): print('W',u['n'],'|',w['n'],w['A'],w['S'],w['AP'],w['D'])
-          for s in f['stratagems']:
-              if re.search('shoot-out|primed and readied', s['n'], re.I): print('STRAT',s['n'],s.get('cp'),re.sub('<[^>]+>',' ',s['d'])[-220:])
-          for u in f['units']:
-              for a in u.get('ab',[]):
-                  if a and re.search('strategic commander|grinding line|cult demagogue',a.get('n',''),re.I): print('AB',u['n'],'|',a['n'],re.sub('<[^>]+>',' ',a.get('d',''))[:160])
-          PY
       - name: Stamp build
         run: |
           STAMP=$(date -u +%Y%m%d%H%M)
