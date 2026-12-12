@@ -47,13 +47,14 @@ jobs:
                   u=[u for u in f['units'] if u['n']==n]
                   if u: print('PTS',fid,n,[(r['models'],r['pts']) for r in u[0]['c']])
           f=json.load(open('site/data/f/GC.json'))
-          u=[u for u in f['units'] if u['n']=='Acolyte Hybrids with Autopistols'][0]
-          print('TOOL',[ (w['n'],w['A']) for w in u['w'] if 'mining tool' in w['n'].lower()])
-          u=[u for u in f['units'] if u['n']=='Purestrain Genestealers'][0]; print('CLAWS',[(w['n'],w['S']) for w in u['w']])
-          for d in f['detachments']:
-              if d['n']=='Outlander Claw':
-                  for s in f['stratagems']:
-                      if s.get('det')==d['id'] and 'SHOOT' in s['n'].upper(): print('STRAT',s['n'],re.sub('<[^>]+>',' ',s['d'])[:300])
+          for u in f['units']:
+              for w in u['w']:
+                  if re.search('mining tool|claws and talons|aberrant weapons|sledge|patriarch.s claws', w['n'], re.I): print('W',u['n'],'|',w['n'],w['A'],w['S'],w['AP'],w['D'])
+          for s in f['stratagems']:
+              if re.search('shoot-out|primed and readied', s['n'], re.I): print('STRAT',s['n'],s.get('cp'),re.sub('<[^>]+>',' ',s['d'])[-220:])
+          for u in f['units']:
+              for a in u.get('ab',[]):
+                  if a and re.search('strategic commander|grinding line|cult demagogue',a.get('n',''),re.I): print('AB',u['n'],'|',a['n'],re.sub('<[^>]+>',' ',a.get('d',''))[:160])
           PY
       - name: Stamp build
         run: |
