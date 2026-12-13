@@ -1911,7 +1911,7 @@ function viewBattle() {
       .map((p, i) => `<div class="pcard ${lead === i ? 'lead' : ''}">
         <button class="pc-name" data-act="renamePlayer" data-i="${i}">${esc(p.name)}</button><div class="pc-fac muted">${esc(p.faction || '')}</div>
         <div class="pc-total"><b>${T[i].total}</b><span>VP</span></div><div class="pc-split muted">P ${T[i].pri} · S ${T[i].sec}${p.battleReady ? ` · BR ${T[i].br}` : ''}</div>
-        ${stepper('CP', p.cp, `cp:${i}`)}${stepper(`Primary R${r}`, p.primary[r - 1], `pri:${i}`)}${stepper(`Secondary R${r}`, p.secondary[r - 1], `sec:${i}`)}
+        ${stepper('CP', p.cp, `cp:${i}`)}${(() => { const sc = roundCpSource(p); return sc ? `<div class="small pc-note">⚑ ${esc(sc.name)} (${esc(sc.unit)}): +${sc.cp}CP each battle round${(p.rcp || []).includes(r) ? ' — added' : ''}</div>` : ''; })()}${stepper(`Primary R${r}`, p.primary[r - 1], `pri:${i}`)}${stepper(`Secondary R${r}`, p.secondary[r - 1], `sec:${i}`)}
         <button class="secbtn" data-act="secSheet" data-i="${i}"><span class="muted small">${p.sec?.mode === 'fixed' ? 'Fixed' : 'Tactical'} secondaries</span>${secActive(p).map((n) => `<div class="secname">${esc(n)}</div>`).join('') || '<div class="muted small">Tap to choose / draw</div>'}</button>
         ${(!p.sec || p.sec.mode !== 'fixed') && secActive(p).length < 2 ? `<button class="btn small primary block draw-btn" data-act="secQuickDraw" data-i="${i}">🎲 Draw secondaries</button>` : ''}
         <label class="toggle small"><input type="checkbox" data-act="toggleBR" data-i="${i}" ${p.battleReady ? 'checked' : ''}><span>Battle ready (+${g.caps.battleReady})</span></label>
@@ -2027,6 +2027,44 @@ function trackerSources(p) {
   for (const id of dets) parts.push(...(f.detById.get(id)?.rules || []).map((r) => r.d));
   return { text: plain(parts.join(' ')), f };
 }
+// "At the start of the battle round, if a model with this ability is your WARLORD, gain 1CP" (e.g. GSC Strategic
+// Commander): find it on the player's Warlord
+function roundCpSource(p) {
+  const l = S.lists.find((x) => x.id === p.listId);
+  const f = l && factions.get(l.factionId);
+  if (!f) return null;
+  const e = l.units.find((x) => x.warlord);
+  const u = e && f.unitById.get(e.unitId);
+  if (!u) return null;
+  for (const a of u.ab || []) {
+    const r = a && (a.ref ? f.abilities[a.ref] : a);
+    if (!r || !r.d) continue;
+    const m = /start of (?:the|each) battle round, if (?:a|this) model with this ability is your WARLORD, gain (\d+)\s*CP/i.exec(plain(r.d));
+    if (m) return { cp: +m[1], name: r.n, unit: e.name || u.n };
+  }
+  return null;
+}
+function applyRoundCp(g) {
+  const got = [];
+  g.players.forEach((p) => {
+    const src = roundCpSource(p);
+    p.rcp ||= [];
+    if (!src || p.rcp.includes(g.round)) return;
+    p.rcp.push(g.round);
+    p.cp += src.cp;
+    got.push(`${p.name} +${src.cp}CP (${src.name})`);
+  });
+  return got;
+}
+// starting values for faction resources that depend on battle size (GSC Resurgence points: 6/10/14)
+function trackerStart(p, name) {
+  const l = S.lists.find((x) => x.id === p.listId);
+  const { text } = trackerSources(p);
+  if (!l || !text) return 0;
+  const label = { incursion: 'Incursion', strike: 'Strike Force', onslaught: 'Onslaught' }[l.size] || 'Strike Force';
+  const m = new RegExp(`${label}:\\s*(\\d+)\\s*${name}`, 'i').exec(text);
+  return m ? +m[1] : 0;
+}
 function detectTrackers(p) {
   const { text } = trackerSources(p);
   const found = new Map();
@@ -2053,6 +2091,7 @@ function trackersHtml(g) {
     p.trackers ||= {};
     const auto = detectTrackers(p);
     const names = [...new Set([...auto.map((t) => t.name), ...Object.keys(p.trackers)])];
+    for (const n of names) if (p.trackers[n] == null) p.trackers[n] = trackerStart(p, n);
     if (!names.length && !p.listId && !p.factionId) return '';
     return `<div class="trk"><div class="trk-h"><b>${esc(p.name)}</b><button class="link small" data-act="addTracker" data-i="${i}">＋ counter</button></div>
       ${names
@@ -2882,6 +2921,15 @@ const A = {
     // make sure both armies' data is on the phone for stratagems and trackers
     const g = activeGame();
     for (const p of g?.players || []) {
+      const l = S.lists.find((x) => x.id === p.listId);
+      if (l) await ensureFaction(l.factionId).catch(() => null);
+    }
+    if (g) {
+      const got = applyRoundCp(g);
+      save('games');
+      if (got.length) toast(got.join(' · '));
+    }
+    for (const p of g?.players || []) {
       if (p.factionId && !factions.has(p.factionId)) {
         try {
           await ensureFaction(p.factionId);
@@ -2900,8 +2948,10 @@ const A = {
   nextRound: () => {
     const g = activeGame();
     g.round = Math.min(5, g.round + 1);
+    const got = applyRoundCp(g);
     save('games');
     render();
+    if (got.length) toast(got.join(' · '));
   },
   step: (el) => {
     const g = activeGame();

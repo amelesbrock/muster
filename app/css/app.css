@@ -460,3 +460,4 @@ td.mod sup, .stats td.mod sup { font-size: 9px; color: var(--accent); }
 .wr-btns { display: flex; gap: 6px; margin-top: 8px; }
 .wr-btns .btn { flex: 1; }
 .warn { color: #e0a84a; }
+.pc-note { color: #7fb3e0; margin: -2px 0 6px; }

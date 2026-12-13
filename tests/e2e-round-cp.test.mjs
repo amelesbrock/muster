@@ -1,0 +1,25 @@
+// Strategic Commander: +1CP per battle round when the Warlord has it (once per round); Resurgence starts at 10 at Strike Force
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const p = await (await b.newContext({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true })).newPage();
+const errs=[]; p.on('pageerror',e=>errs.push(e.message));
+await p.goto('http://localhost:8765/'); await p.waitForTimeout(800);
+await p.locator('[data-act=newList]').click(); await p.waitForTimeout(300);
+await p.fill('#nlName','GSC'); await p.locator('[data-act=nlFaction][data-id=GC]').click(); await p.locator('[data-act=nlCreate]').click(); await p.waitForTimeout(800);
+await p.evaluate(async () => { const m=window.__muster; const l=m.S.lists.at(-1); const f=m.factions.get('GC');
+  const d=f.detachments.find(x=>x.n==='Xenocult Masses'); l.detachments=[d.id]; l.disposition=d.fd?.[0];
+  const U=n=>f.units.find(u=>u.n===n);
+  l.units=[{uid:'a',unitId:U('Neophyte Hybrids').id,name:'Neophyte Hybrids',cost:0,wg:{}},{uid:'b',unitId:U('Primus').id,name:'Primus',cost:0,wg:{},warlord:true,attachTo:'a'}]; });
+await p.locator('[data-act=tab][data-tab=battle]').click(); await p.waitForTimeout(300);
+await p.locator('[data-act=newGame]').click(); await p.waitForTimeout(400);
+const opt = await p.locator('#ngList0 option').nth(1).getAttribute('value'); await p.selectOption('#ngList0', opt);
+await p.locator('[data-act=ngStart]').click(); await p.waitForTimeout(1200);
+const cp = async () => p.evaluate(()=>{const g=window.__muster.S.games.at(-1); return g.players.map(x=>x.cp)+' r'+g.round;});
+console.log('start', await cp(), '|', (await p.locator('.pc-note').allInnerTexts()).join(' / '));
+console.log('trackers:', (await p.locator('.trk-row').allInnerTexts()).map(x=>x.replace(/\s+/g,' ')).join(' / '));
+await p.locator('[data-act=nextRound]').click(); await p.waitForTimeout(500);
+console.log('round2', await cp());
+await p.locator('[data-act=setRound][data-v="1"]').click(); await p.waitForTimeout(300); await p.locator('[data-act=nextRound]').click(); await p.waitForTimeout(400);
+console.log('replay r2 (no double)', await cp());
+await p.screenshot({path:'/tmp/sc.png'});
+console.log('errors', errs); await b.close();
