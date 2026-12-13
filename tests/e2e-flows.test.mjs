@@ -90,22 +90,24 @@ T('secondary capped at 15 per round in totals', /S 15/.test(sec), sec);
 await page.locator('[data-act=secQuickDraw][data-i="0"]').click(); await W(300);
 const drawn = await S(() => window.__muster.S.games[0].players[0].sec.active.length);
 T('quick draw gives 2 secondaries', drawn === 2);
+const cp0 = await S(() => window.__muster.S.games[0].players[0].cp);
 await page.locator('[data-act=secSheet][data-i="0"]').click(); await W(300);
 await top().locator('[data-act=secSwap]').first().click(); await W(300);
 const sw = await S(() => { const p = window.__muster.S.games[0].players[0]; return [p.cp, p.sec.swapUsed, p.sec.active.length, p.sec.discard.length]; });
-T('new-card swap costs 1 CP, once per battle, keeps 2 active', sw[0] === 1 && sw[1] && sw[2] === 2 && sw[3] === 1, JSON.stringify(sw));
+T('new-card swap costs 1 CP, once per battle, keeps 2 active', sw[0] === cp0 - 1 && sw[1] && sw[2] === 2 && sw[3] === 1, JSON.stringify(sw));
 await top().locator('[data-act=closeSheet]').click(); await W();
 // trackers
 const trk = await page.locator('.trk-row').count();
 T('Votann Yield Points tracker shown', trk >= 1 && /Yield/.test(await page.locator('.trk-row').first().innerText()));
 // stratagem use from Stratagems tab spends CP
+const cp1 = await S(() => window.__muster.S.games[0].players[0].cp);
 await page.locator('[data-act=playerStrats][data-i="0"]').click(); await W(400);
 if (await page.locator('[data-act=stFoldAll][data-v=open]').count()) { await page.locator('[data-act=stFoldAll]').click(); await W(); }
 await page.locator('[data-act=stToggle]').first().click(); await W();
 const use = top().locator('[data-act=stUse]');
 await page.locator('[data-act=stUse]').first().click(); await W(300);
 const cpAfter = await S(() => window.__muster.S.games[0].players[0].cp);
-T('using a stratagem deducts CP', cpAfter < 1 || cpAfter === 0, cpAfter);
+T('using a stratagem deducts CP', cpAfter < cp1, `${cp1} -> ${cpAfter}`);
 // opponent side shows GC stratagems
 await page.locator('[data-act=stSide][data-v=opp]').click(); await W(400);
 await page.locator('[data-act=stAll]').click(); await W(300);
